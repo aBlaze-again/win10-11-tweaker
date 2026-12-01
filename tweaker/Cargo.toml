@@ -2,7 +2,7 @@
 name = "win11_tweaker"
 version = "0.1.0"
 edition = "2021"
-description = "CLI tool for Windows 11 Pro to toggle telemetry and background utilities with instant rollback."
+description = "CLI tool for Windows 10\11 to toggle telemetry and background utilities with instant rollback."
 repository = "https://github.com/ВАШ_НИК/win11_tweaker"
 license = "MIT"
 keywords = ["windows", "telemetry", "privacy", "tweaker", "cli"]

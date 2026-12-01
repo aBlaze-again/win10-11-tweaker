@@ -161,7 +161,7 @@ fn main() {
 
     let snapshots: Vec<Snapshot> = ITEMS.iter().map(capture_snapshot).collect();
 
-    println!("=== Windows 11 Pro Tweaker ===");
+    println!("=== Windows 10\11 Tweaker ===");
     println!("Введите номер для переключения.");
     println!("  0 — выход | r — обновить | u — ОТКАТ к состоянию при запуске");
     println!("\nЛегенда:");
@@ -255,7 +255,7 @@ fn capture_snapshot(item: &Item) -> Snapshot {
                     }
                 }
             }
-        }
+        }В
         Kind::RegHklm | Kind::RegHkcu => {
             if let Ok(o) = Command::new("reg").args(["query", item.id, "/v", item.value]).output() {
                 if o.status.success() {
