@@ -2,8 +2,13 @@ use std::io::{self, Write};
 use std::process::Command;
 
 const GREEN: &str = "\x1b[32m";
-const YELLOW: &str = "\x1b[33m";
+const YELLOW: &str = "\x1b[93m";
+const DARK_YELLOW: &str = "\x1b[33m";
 const RED: &str = "\x1b[31m";
+
+const WHITE: &str = "\x1b[97m";
+const GRAY: &str = "\x1b[90m"; 
+
 const RESET: &str = "\x1b[0m";
 
 #[derive(Clone, Copy)]
@@ -65,7 +70,24 @@ fn enable_ansi_colors() {
     }
 }
 
-// Хелпер для правильного чтения вывода команд Windows (UTF-8 или UTF-16)
+fn clear_screen() {
+    if cfg!(windows) {
+        let _ = Command::new("cmd").args(["/c", "cls"]).status();
+    } else {
+        print!("\x1b[2J\x1b[1;1H");
+        let _ = io::stdout().flush();
+    }
+}
+
+fn format_status(state: &str) -> String {
+    match state {
+        "ON" => format!("{}[ ON ]{}", WHITE, RESET),
+        "OFF" => format!("{}[ OFF]{}", GRAY, RESET),
+        "N/A" => format!("{}[ N/A]{}", GRAY, RESET),
+        _ => format!("[{:^4}]", state),
+    }
+}
+
 fn decode_output(bytes: &[u8]) -> String {
     if bytes.len() > 1 && bytes[0] == 0xFF && bytes[1] == 0xFE {
         let mut utf16 = Vec::new();
@@ -144,7 +166,6 @@ const ITEMS: &[Item] = &[
 ];
 
 fn main() {
-    // 1. ПРОГРАММНЫЙ ЗАПРОС ПРАВ (работает при двойном клике из Проводника)
     if !is_admin() {
         if let Ok(exe_path) = std::env::current_exe() {
             let path_str = exe_path.display().to_string();
@@ -152,24 +173,31 @@ fn main() {
                 .args(["-NoProfile", "-Command", &format!("Start-Process -FilePath '{}' -Verb RunAs", path_str)])
                 .spawn();
         }
-        return; // Закрываем текущее окно без прав
+        return; 
     }
 
-    // 2. Включаем цвета
     #[cfg(windows)]
     enable_ansi_colors();
 
     let snapshots: Vec<Snapshot> = ITEMS.iter().map(capture_snapshot).collect();
-
-    println!("=== Windows 10\11 Tweaker ===");
-    println!("Введите номер для переключения.");
-    println!("  0 — выход | r — обновить | u — ОТКАТ к состоянию при запуске");
-    println!("\nЛегенда:");
-    println!("  {}Зеленый{} — Безопасно (телеметрия, реклама)", GREEN, RESET);
-    println!("  {}Желтый{}  — С осторожностью (влияет на функционал)", YELLOW, RESET);
-    println!("  {}Красный{}  — Опасно (не трогать без знаний)", RED, RESET);
+    let mut message = String::new();
 
     loop {
+        clear_screen();
+
+        println!("=== Windows 10/11 Pro Tweaker ===");
+        println!("Введите номер для переключения.");
+        println!("  0 — выход | r — обновить | u — ОТКАТ к состоянию при запуске");
+        println!("\n{}[!] ВНИМАНИЕ: Некоторым службам и задачам требуется ПЕРЕЗАГРУЗКА для полного применения.{}", DARK_YELLOW, RESET);
+        println!("\nЛегенда:");
+        println!("  {}Белый{} — Работает (ON)", WHITE, RESET);
+        println!("  {}Серый{} — Отключено (OFF)", GRAY, RESET);
+        println!("  {}Зеленый{} — Безопасно | {}Желтый{} — С осторожностью", GREEN, RESET, YELLOW, RESET);
+        
+        if !message.is_empty() {
+            println!("\n{}", message);
+        }
+
         print_list();
         print!("\n> ");
         let _ = io::stdout().flush();
@@ -179,35 +207,37 @@ fn main() {
         let input = input.trim();
 
         if input == "0" { break; }
-        if input.eq_ignore_ascii_case("r") { continue; }
+        if input.eq_ignore_ascii_case("r") { 
+            message.clear(); 
+            continue; 
+        }
         if input.eq_ignore_ascii_case("u") {
             do_rollback(&snapshots);
-            wait_enter();
+            message = "ОТКАТ выполнен. Рекомендуется перезагрузка.".to_string();
             continue;
         }
 
         match input.parse::<usize>() {
             Ok(n) if n >= 1 && n <= ITEMS.len() => {
-                toggle(&ITEMS[n - 1], &snapshots[n - 1]);
-                wait_enter();
+                let item = &ITEMS[n - 1];
+                let old_state = get_state(item);
+                toggle(item, &snapshots[n - 1]);
+                let new_state = get_state(item);
+                
+                if old_state == new_state {
+                    message = format!("Пункт {}: статус не изменился (возможно, уже {}).", n, old_state);
+                } else {
+                    message = format!("Пункт {}: {} -> {}. Если не сработало, перезагрузите ПК.", n, old_state, new_state);
+                }
             }
-            _ => println!("Неверный ввод.\n"),
+            _ => {
+                message = "Неверный ввод. Введите номер из списка.".to_string();
+            }
         }
     }
 
-    pause();
-}
-
-fn pause() {
-    print!("Нажмите Enter для выхода...");
-    let _ = io::stdout().flush();
-    let mut s = String::new();
-    let _ = io::stdin().read_line(&mut s);
-}
-
-fn wait_enter() {
-    print!("\nНажмите Enter для продолжения...");
-    let _ = io::stdout().flush();
+    clear_screen();
+    println!("Нажмите Enter для выхода...");
     let mut s = String::new();
     let _ = io::stdin().read_line(&mut s);
 }
@@ -255,7 +285,7 @@ fn capture_snapshot(item: &Item) -> Snapshot {
                     }
                 }
             }
-        }В
+        }
         Kind::RegHklm | Kind::RegHkcu => {
             if let Ok(o) = Command::new("reg").args(["query", item.id, "/v", item.value]).output() {
                 if o.status.success() {
@@ -275,14 +305,9 @@ fn capture_snapshot(item: &Item) -> Snapshot {
 }
 
 fn do_rollback(snapshots: &[Snapshot]) {
-    println!("\n[ОТКАТ] Восстанавливаю состояние при запуске...");
-    let mut ok = 0usize;
-    let mut skipped = 0usize;
     for (item, snap) in ITEMS.iter().zip(snapshots.iter()) {
-        if rollback(item, snap) { ok += 1; } else { skipped += 1; }
+        rollback(item, snap);
     }
-    println!("[ОТКАТ] Восстановлено: {ok}, пропущено (нет снимка): {skipped}.");
-    println!("[ОТКАТ] Готово. Рекомендуется перезагрузка.");
 }
 
 fn rollback(item: &Item, snap: &Snapshot) -> bool {
@@ -337,7 +362,7 @@ fn print_list() {
             Risk::Danger => RED,
         };
         
-        println!("  {:>2}. [{:^3}] {}{}{}", i + 1, state, color, item.name, RESET);
+        println!("  {:>2}. {} {}{}{}", i + 1, format_status(state), color, item.name, RESET);
     }
 }
 
@@ -359,7 +384,7 @@ fn get_state(item: &Item) -> &'static str {
         }
         Kind::Task => {
             if let Ok(o) = Command::new("schtasks").args(["/Query", "/TN", item.id, "/XML"]).output() {
-                if !o.status.success() { return "N/A"; } // Задачи нет в системе
+                if !o.status.success() { return "N/A"; }
                 let s = decode_output(&o.stdout);
                 if s.contains("<Enabled>false</Enabled>") || s.contains("<Enabled>False</Enabled>") { return "OFF"; }
                 if s.contains("<Enabled>true</Enabled>") || s.contains("<Enabled>True</Enabled>") || !s.contains("<Enabled>") { return "ON"; }
@@ -385,7 +410,6 @@ fn get_state(item: &Item) -> &'static str {
 fn toggle(item: &Item, snap: &Snapshot) {
     let state = get_state(item);
     let disable = state != "OFF";
-    println!("\n{}: {} -> {}", item.name, state, if disable { "OFF" } else { "ON" });
 
     match item.kind {
         Kind::Service => {
@@ -393,15 +417,26 @@ fn toggle(item: &Item, snap: &Snapshot) {
                 let _ = Command::new("sc").args(["stop", item.id]).output();
                 let _ = Command::new("sc").args(["config", item.id, "start=", "disabled"]).output();
             } else {
-                let start = snap.svc_start.clone().unwrap_or_else(|| match item.id {
-                    "DiagTrack" | "SysMain" | "MapsBroker" | "DoSvc" => "auto".to_string(),
-                    _ => "demand".to_string(),
-                });
-                let _ = Command::new("sc").args(["config", item.id, "start=", start.as_str()]).output();
-                let should_start = snap.svc_running.unwrap_or(true);
-                if should_start {
-                    let _ = Command::new("sc").args(["start", item.id]).output();
-                }
+                // Если снимок показывает "disabled" (т.е. программа запущена после выключения),
+                // принудительно ставим стандартный тип запуска, иначе служба не включится.
+                let start = if let Some(ref s) = snap.svc_start {
+                    if s == "disabled" {
+                        match item.id {
+                            "DiagTrack" | "SysMain" | "MapsBroker" | "DoSvc" => "auto",
+                            _ => "demand",
+                        }.to_string()
+                    } else {
+                        s.clone()
+                    }
+                } else {
+                    match item.id {
+                        "DiagTrack" | "SysMain" | "MapsBroker" | "DoSvc" => "auto",
+                        _ => "demand",
+                    }.to_string()
+                };
+                
+                let _ = Command::new("sc").args(["config", item.id, "start=", &start]).output();
+                let _ = Command::new("sc").args(["start", item.id]).output();
             }
         }
         Kind::Task => {
@@ -409,7 +444,13 @@ fn toggle(item: &Item, snap: &Snapshot) {
             let _ = Command::new("schtasks").args(["/Change", "/TN", item.id, action]).output();
         }
         Kind::RegHklm | Kind::RegHkcu => {
-            let new_val = if disable { 0 } else { snap.reg_value.unwrap_or(1) };
+            let new_val = if disable { 
+                0 
+            } else { 
+                // Если в снимке 0 (выключено), при включении ставим 1
+                let v = snap.reg_value.unwrap_or(1);
+                if v == 0 { 1 } else { v }
+            };
             let vs = new_val.to_string();
             let _ = Command::new("reg").args(["add", item.id, "/v", item.value, "/t", "REG_DWORD", "/d", &vs, "/f"]).output();
         }
